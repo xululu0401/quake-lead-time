@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>震波到前看几秒 — 地震 P/S 波时差、预警盲区与可用避险秒数核算</title>
+<style>
+  :root {
+    --bg: #f3f5f8;
+    --surface: #ffffff;
+    --surface-2: #eef2f6;
+    --ink: #141c24;
+    --muted: #526173;
+    --line: #cfd8e3;
+    --slate: #1c2836;
+    --accent: #0369a1;
+    --accent-bg: #e0f2fe;
+    --safe: #15803d;
+    --safe-bg: #dcfce7;
+    --warn: #b45309;
+    --warn-bg: #fef3c7;
+    --danger: #b91c1c;
+    --danger-bg: #fee2e2;
+    --radius: 11px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--sans); font-size: 15px; line-height: 1.55;
+    overflow-x: hidden;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+
+  header.top {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+    gap: 12px; padding-bottom: 14px; border-bottom: 2px solid var(--slate); margin-bottom: 14px;
+  }
+  .top h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--slate); }
+  .top .sub { margin: 5px 0 0; color: var(--muted); font-size: 14px; max-width: 680px; }
+  .fict-tag {
+    font-size: 12px; color: var(--accent); background: var(--accent-bg);
+    border: 1px solid #bae6fd; padding: 4px 10px; border-radius: 6px; font-weight: 700; white-space: nowrap;
+  }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+  .presets span { font-size: 12px; color: var(--muted); font-weight: 700; }
+  .preset-btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    border-radius: 6px; padding: 5px 10px; font-size: 12.5px; cursor: pointer;
+    max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .preset-btn:hover { background: var(--slate); color: #fff; border-color: var(--slate); }
+
+  .error-banner {
+    display: none; background: var(--danger-bg); border: 1.5px solid #fca5a5;
+    color: var(--danger); border-radius: 8px; padding: 11px 14px; margin-bottom: 14px; font-size: 14px;
+  }
+  .error-banner.show { display: block; }
+  .error-banner ul { margin: 6px 0 0 18px; padding: 0; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 15px 17px; margin-bottom: 16px; min-width: 0; max-width: 100%;
+    box-shadow: 0 2px 8px rgba(20, 28, 36, 0.04);
+  }
+  .card h2 {
+    margin: 0 0 10px; font-size: 15.5px; font-weight: 800; color: var(--slate);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .card h2 .hint { font-size: 12px; font-weight: 400; color: var(--muted); }
+
+  /* Stage 1: Dark Seismic Watch Panel */
+  .seismic-panel {
+    background: var(--slate); color: #f1f5f9; border-radius: var(--radius);
+    padding: 18px 20px; margin-bottom: 16px; border: 2px solid #2e3d4f;
+    box-shadow: 0 4px 16px rgba(20, 28, 36, 0.16);
+  }
+  .sp-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; padding-bottom: 12px; border-bottom: 1px solid #334559; margin-bottom: 14px;
+  }
+  .sp-verdict {
+    padding: 6px 12px; border-radius: 7px; font-weight: 700; font-size: 14px; max-width: 100%;
+  }
+  .sp-verdict.danger { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
+  .sp-verdict.warn { background: #78350f; color: #fde68a; border: 1px solid #f59e0b; }
+  .sp-verdict.safe { background: #14532d; color: #bbf7d0; border: 1px solid #22c55e; }
+  .sp-clock {
+    font-family: var(--mono); font-size: 22px; font-weight: 800; color: #fff;
+    background: #111822; padding: 6px 14px; border-radius: 8px; border: 1px solid #334559;
+  }
+
+  .sp-grid {
+    display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start;
+  }
+  .svg-box {
+    background: #0f1722; border: 1px solid #2e3d4f; border-radius: 9px; padding: 8px;
+  }
+  .svg-box svg { width: 100%; height: auto; display: block; }
+
+  .timeline-box {
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .tl-item {
+    background: #111822; border: 1px solid #2e3d4f; border-radius: 8px; padding: 9px 12px;
+  }
+  .tl-top {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px;
+  }
+  .tl-top strong { color: #f8fafc; }
+  .tl-top span { font-family: var(--mono); font-weight: 800; font-size: 15px; color: #38bdf8; }
+  .tl-sub { font-size: 11.5px; color: #94a3b8; margin-top: 3px; font-family: var(--mono); }
+
+  .kpi-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+    margin-top: 14px; padding-top: 12px; border-top: 1px dashed #334559;
+  }
+  .kpi {
+    background: #111822; border: 1px solid #2e3d4f; border-radius: 7px; padding: 8px 10px; min-width: 0;
+  }
+  .kpi .kl { font-size: 11px; color: #94a3b8; }
+  .kpi .kv { font-family: var(--mono); font-size: 17px; font-weight: 800; color: #fff; margin-top: 2px; word-break: break-word; }
+  .kpi .ks { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+
+  /* Stage 2: Parameters + Suggestions & Distance Table */
+  .work-grid {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px;
+    margin-bottom: 16px; align-items: start;
+  }
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .field label { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+  .field input {
+    width: 100%; min-width: 0; padding: 6px 8px; font-size: 13.5px;
+    border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink);
+    font-family: var(--mono);
+  }
+  .field .uh { font-size: 10.5px; color: var(--muted); }
+
+  .undo-bar {
+    display: none; background: var(--accent-bg); border: 1px solid #7dd3fc;
+    border-radius: 7px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px;
+    align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .undo-bar.show { display: flex; flex-wrap: wrap; }
+  .sug-list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 14px; }
+  .sug-item {
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--surface-2);
+  }
+  .sug-item h4 { margin: 0 0 4px; font-size: 13.5px; }
+  .sug-item p { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+
+  .table-wrap { width: 100%; overflow-x: auto; margin-bottom: 12px; }
+  table.dist-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.dist-table th, table.dist-table td {
+    padding: 6px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap;
+  }
+  table.dist-table th:first-child, table.dist-table td:first-child { text-align: left; }
+  table.dist-table th:last-child, table.dist-table td:last-child { text-align: left; }
+  table.dist-table th { background: var(--surface-2); color: var(--muted); font-size: 11.5px; }
+  table.dist-table tr.click-row { cursor: pointer; }
+  table.dist-table tr.click-row:hover { background: #e0f2fe; }
+  table.dist-table tr.cur-row { background: var(--accent-bg); font-weight: 700; }
+  .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .pill.safe { background: var(--safe-bg); color: var(--safe); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.danger { background: var(--danger-bg); color: var(--danger); }
+
+  .btn-bar { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-2); }
+  .btn.primary { background: var(--slate); color: #fff; border-color: var(--slate); }
+  .btn.primary:hover:not(:disabled) { background: #2c3e52; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .status-msg { font-size: 12px; color: var(--muted); margin-top: 7px; }
+
+  .boundary-list { margin: 6px 0 0 18px; padding: 0; font-size: 13px; color: var(--muted); line-height: 1.65; }
+  .boundary-list li { margin-bottom: 4px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+
+  @media (max-width: 900px) {
+    .sp-grid, .work-grid { grid-template-columns: minmax(0, 1fr); }
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 520px) {
+    .wrap { padding: 14px 12px 36px; }
+    .top h1 { font-size: 21px; }
+    .seismic-panel, .card { padding: 13px 12px; }
+    .sp-clock { font-size: 18px; }
+    .kpi .kv { font-size: 15px; }
+    table.dist-table { table-layout: fixed; font-size: 11px; }
+    table.dist-table th, table.dist-table td {
+      padding: 5px 2px; white-space: normal; word-break: break-word; line-height: 1.3;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>震波到前看几秒</h1>
+      <p class="sub">输入震源深度、最近台站距离与系统解算推送延迟，实时算出 P 波与 S 波到达时刻、预警盲区半径，以及你所在位置横波到达前还剩几秒避险时间。</p>
+    </div>
+    <span class="fict-tag">默认参数为虚构工程示例 · 非实时地震台网数据</span>
+  </header>
+
+  <div class="presets" id="presetBar" aria-label="快捷虚构场景">
+    <span>试看场景：</span>
+  </div>
+
+  <div class="error-banner" id="errorBanner" role="alert">
+    <strong>输入越界或波速参数有误，已暂停核算：</strong>
+    <ul id="errorList"></ul>
+  </div>
+
+  <!-- Stage 1: Seismic Cross-Section & Arrival Timeline -->
+  <section class="seismic-panel" aria-label="震波传播剖面与预警时序">
+    <div class="sp-head">
+      <div class="sp-verdict" id="spVerdict">计算中…</div>
+      <div class="sp-clock" id="spClock">—</div>
+    </div>
+
+    <div class="sp-grid">
+      <div class="svg-box">
+        <svg id="waveSvg" viewBox="0 0 560 250" role="img" aria-label="震源深度、P波与S波传播与预警盲区剖面图"></svg>
+      </div>
+
+      <div class="timeline-box">
+        <div class="tl-item">
+          <div class="tl-top">
+            <strong>① 预警落地时刻（发报完成）</strong>
+            <span id="tlAlert">—</span>
+          </div>
+          <div class="tl-sub" id="tlAlertSub">—</div>
+        </div>
+        <div class="tl-item">
+          <div class="tl-top">
+            <strong>② P 波（纵波）到达你的位置</strong>
+            <span id="tlP">—</span>
+          </div>
+          <div class="tl-sub" id="tlPSub">—</div>
+        </div>
+        <div class="tl-item">
+          <div class="tl-top">
+            <strong>③ S 波（破坏性横波）到达你的位置</strong>
+            <span id="tlS">—</span>
+          </div>
+          <div class="tl-sub" id="tlSSub">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi">
+        <div class="kl">预警盲区半径（震中距）</div>
+        <div class="kv" id="kpiBlind">—</div>
+        <div class="ks" id="kpiBlindSub"></div>
+      </div>
+      <div class="kpi">
+        <div class="kl">本地 P–S 波到达间隔</div>
+        <div class="kv" id="kpiGap">—</div>
+        <div class="ks" id="kpiGapSub"></div>
+      </div>
+      <div class="kpi">
+        <div class="kl">满足目标预警最小距离</div>
+        <div class="kv" id="kpiGoalDist">—</div>
+        <div class="ks" id="kpiGoalDistSub"></div>
+      </div>
+      <div class="kpi">
+        <div class="kl">当前位置出盲区最大延迟</div>
+        <div class="kv" id="kpiMaxLat">—</div>
+        <div class="ks" id="kpiMaxLatSub"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stage 2: Parameters + Suggestions & Distance Table -->
+  <div class="work-grid">
+    <section class="card" aria-label="震源与预警链路参数">
+      <h2><span>震源与预警链路参数</span><span class="hint">改动即重算，自动保存在本机</span></h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="inpDist">你的震中距 (km)</label>
+          <input id="inpDist" type="number" min="0" max="500" step="1">
+          <span class="uh">距震中水平距离</span>
+        </div>
+        <div class="field">
+          <label for="inpDepth">震源深度 (km)</label>
+          <input id="inpDepth" type="number" min="1" max="100" step="1">
+          <span class="uh">浅源地震常 5–20 km</span>
+        </div>
+        <div class="field">
+          <label for="inpSta">最近台站距震中 (km)</label>
+          <input id="inpSta" type="number" min="0" max="150" step="1">
+          <span class="uh">首波触发最近监测台</span>
+        </div>
+        <div class="field">
+          <label for="inpLat">解算与推送总延迟 (s)</label>
+          <input id="inpLat" type="number" min="0.5" max="30" step="0.5">
+          <span class="uh">台网定位+网络下发</span>
+        </div>
+        <div class="field">
+          <label for="inpVp">P 波速度 (km/s)</label>
+          <input id="inpVp" type="number" min="4.0" max="9.0" step="0.1">
+          <span class="uh">地壳纵波常 5.5–6.5</span>
+        </div>
+        <div class="field">
+          <label for="inpVs">S 波速度 (km/s)</label>
+          <input id="inpVs" type="number" min="2.0" max="5.5" step="0.1">
+          <span class="uh">地壳横波常 3.2–3.8</span>
+        </div>
+        <div class="field">
+          <label for="inpGoal">目标提前秒数 (s)</label>
+          <input id="inpGoal" type="number" min="1" max="60" step="1">
+          <span class="uh">希望至少留出的避险秒</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-label="缩短盲区建议、距离梯度表与导出">
+      <h2><span>怎么把盲区压小？</span><span class="hint">点击「试改」验证效果，可随时撤销</span></h2>
+      <div class="undo-bar" id="undoBar">
+        <span id="undoText">已试改参数</span>
+        <button class="btn" id="btnUndo" type="button">撤销上次试改</button>
+      </div>
+      <div class="sug-list" id="sugList"></div>
+
+      <h2 style="margin-top:4px;"><span>10–200 km 震中距预警对照</span><span class="hint">点行切换你的震中距</span></h2>
+      <div class="table-wrap">
+        <table class="dist-table">
+          <thead>
+            <tr>
+              <th>震中距</th>
+              <th>P 波到</th>
+              <th>S 波到</th>
+              <th>S 波前预警</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody id="distBody"></tbody>
+        </table>
+      </div>
+
+      <div class="btn-bar">
+        <button class="btn" id="btnReset" type="button">恢复默认</button>
+        <button class="btn" id="btnImportJson" type="button">导入 JSON</button>
+        <input id="fileImport" type="file" accept=".json,application/json" class="sr-only">
+        <button class="btn" id="btnCsv" type="button">导出 CSV</button>
+        <button class="btn" id="btnMd" type="button">导出 Markdown</button>
+        <button class="btn" id="btnJson" type="button">导出 JSON</button>
+        <button class="btn primary" id="btnPng" type="button">下载预警时序卡 PNG</button>
+      </div>
+      <div class="status-msg" id="statusMsg"></div>
+    </section>
+  </div>
+
+  <section class="card" aria-label="计算口径与边界声明">
+    <h2><span>计算口径与边界声明</span></h2>
+    <ul class="boundary-list">
+      <li><strong>三维斜距公式</strong>：<code>震源斜距 R = √(震中距² + 震源深度²)</code>；预警落地时刻 <code>t_alert = R_最近台站 / v_P + 总延迟</code>；S 波前可用预警秒数 <code>leadS = R / v_S − t_alert</code>；盲区半径 <code>d_blind = √(max(0, (v_S · t_alert)² − 深度²))</code>。</li>
+      <li><strong>为什么震中附近会出现预警盲区？</strong> 因为最近台站也需要先等 P 波从震源传到台站，再叠加数秒解算与通信推送时间；在极近震中距处，破坏性更强的 S 波已经先于预警信号抵达地面。</li>
+      <li><strong>不适用范围</strong>：本工具采用均匀半空间恒定波速几何近似，不含地壳分层折射、断层有限破裂尺度与方向性、场地土层放大或烈度衰减预测；不接入真实台网，不替代官方地震预警终端与应急避险规范。</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+/*__CORE_JS__*/
+</script>
+<script>
+/*__UI_JS__*/
+</script>
+</body>
+</html>
